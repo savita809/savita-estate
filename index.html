@@ -371,6 +371,10 @@ function unlock(next){
  }catch(e){note.textContent=e.message==='access'?'这个账号尚未绑定庄园。':e.message==='400'?'请核对邮箱和庄园密码。':e.message==='429'?'请求频繁，请稍后再试。':'连接失败，请检查网络再试。'}
  })
  entry.querySelector('.go').textContent='开门'
+ let reset=document.createElement('button')
+ reset.type='button';reset.textContent='忘记密码？'
+ reset.onclick=()=>forgot(entry.elements.email.value)
+ entry.querySelector('.go').after(reset)
 }
 async function leaveEstate(){if(busy||saving)return;try{await api('/auth/v1/logout?scope=local','POST')}finally{location.reload()}}
 async function photoURL(path){
@@ -395,6 +399,50 @@ async function post(url,body){
  let {rev,value,mode}=JSON.parse(body);delete value.rev;delete value.undo
  let saved=await api('/rest/v1/rpc/estate_save','POST',{expected:rev,payload:value,operation:mode})
  return mode==='undo'?readBook():{...value,rev:saved,undo:mode==='merge'}
+}
+
+const returnTo='https://savita809.github.io/savita-estate/?v=4'
+function forgot(email=''){
+ popup('找回庄园钥匙','<label>庄园登录邮箱<input type="email" required autocomplete="email" name="email" value="'+esc(email)+'"></label><p id="recoverStatus" role="status">请填写创建庄园账号时用的邮箱。</p>',async f=>{
+ const note=document.getElementById('recoverStatus'),btn=entry.querySelector('.go')
+ btn.disabled=true;note.textContent='正在请求重置邮件…'
+ try{
+ await api('/auth/v1/recover?redirect_to='+encodeURIComponent(returnTo),'POST',{email:f.get('email').trim()},false)
+ note.textContent='若邮箱匹配，请在收件箱或垃圾邮件里找 Reset Password 邮件，点击邮件里的链接设置新密码。请勿转发链接。'
+ btn.textContent='请求已提交'
+ }catch(e){note.textContent=e.message==='429'?'请求过于频繁，请稍后再试。':'邮件请求未成功，请检查网络或稍后重试。';btn.disabled=false}
+ })
+ entry.querySelector('.go').textContent='发送重置邮件'
+}
+function recoverPage(){
+ const params=new URLSearchParams(location.hash.slice(1))
+ if(!params.has('access_token')&&!params.has('error'))return
+ history.replaceState(null,'',location.pathname+location.search)
+ let token=params.get('access_token')
+ const invalid=()=>{popup('链接不可用','<p>请使用最新的重置邮件，链接过期或已使用时需重新申请。</p><button type="button" onclick="forgot()">重新申请</button>')}
+ if(params.get('type')!=='recovery'||!token)return invalid()
+ let headers={apikey,Authorization:'Bearer '+token}
+ popup('验证庄园钥匙','<p>正在核对重置链接…</p>')
+ const current=entry
+ fetch(endpoint+'/rest/v1/estate_book?select=rev',{headers,cache:'no-store',signal:AbortSignal.timeout(20000)}).then(async r=>{
+ if(!r.ok||!(await r.json()).length)throw Error()
+ if(!current.isConnected||!box.open)return
+ popup('设置庄园新密码','<label>新密码<input name="first" type="password" autocomplete="new-password" minlength="10" required></label><label>再输一遍<input name="second" type="password" autocomplete="new-password" minlength="10" required></label><p id="resetStatus" role="status">请使用至少 10 位的独立密码。</p>',async f=>{
+ let note=document.getElementById('resetStatus'),form=entry
+ if(f.get('first')!==f.get('second')){note.textContent='两次密码不一致。';return}
+ note.textContent='正在保存…'
+ try{
+ let result=await fetch(endpoint+'/auth/v1/user',{method:'PUT',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({password:f.get('first')}),signal:AbortSignal.timeout(20000)})
+ if(!form.isConnected||!box.open)return
+ if(result.status===401||result.status===403)return invalid()
+ if(!result.ok){note.textContent='更新失败，请换一个与旧密码不同的强密码，或重新申请链接。';return}
+ form.reset()
+ fetch(endpoint+'/auth/v1/logout?scope=global',{method:'POST',headers}).catch(()=>{})
+ popup('密码已更新','<p>现在可以使用新密码登录庄园。</p><button class="go" type="button" onclick="box.close();unlock(()=>go(1))">返回登录</button>')
+ }catch{note.textContent='未能确认更新，请检查网络，再尝试用新密码登录。'}
+ })
+ entry.querySelector('.go').textContent='确认新密码'
+ }).catch(()=>{if(current.isConnected&&box.open)invalid()})
 }
 
 async function commit(change,to=page,mode='save'){
@@ -533,5 +581,5 @@ async function duplicateCheck(obj,i,form){
  area.scrollIntoView({block:'center'});return false
 }
 function onboarding(){let place=document.querySelector('.welcome,.directory');if(!place||state.items.length||!ready)return;place.insertAdjacentHTML('beforeend','<div class=start><button onclick="pick.click()">从旧版导入收藏</button><span>支持原版 JSON 备份，可先预览</span></div>')}
-go(0);sync();addEventListener('focus',()=>sync());document.addEventListener('visibilitychange',()=>sync());setInterval(()=>{if(!document.hidden)sync()},45000)
+go(0);recoverPage();sync();addEventListener('focus',()=>sync());document.addEventListener('visibilitychange',()=>sync());setInterval(()=>{if(!document.hidden)sync()},45000)
 </script></html>
